@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# seal-guard tests. Usage: bash guard/test.sh
+set -u
+HERE="$(cd "$(dirname "$0")" && pwd)"; G="$HERE/seal-guard.py"
+T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+export VET_QUARANTINE="$T/q"; mkdir -p "$T/q"
+echo "h  foo" > "$T/q/foo.vet.sha256"
+echo "h  old" > "$T/q/old.vet.sha256"; touch -t 202001010000 "$T/q/old.vet.sha256"
+pass=0; fail=0
+# decide <command> -> prints deny|allow
+decide() { python3 -c 'import json,sys;print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]}}))' "$1" | python3 -I "$G" | grep -q '"deny"' && echo deny || echo allow; }
+t() { r=$(decide "$2"); if [ "$r" = "$1" ]; then pass=$((pass+1)); else fail=$((fail+1)); printf 'FAIL expected %s got %s: %s\n' "$1" "$r" "$2"; fi; }
+
+# installs without a vetted copy are refused
+t deny 'claude plugin install foo@bar'
+t deny 'claude plugins marketplace add someone/repo'
+t deny 'claude mcp add x -- npx -y thing'
+t deny 'claude mcp add-json x {}'
+t deny 'npx -y skills add owner/repo'
+t deny 'git clone https://example.com/a ~/.claude/skills/a'
+t deny 'cp -r ~/Downloads/a ~/.claude/skills/a'
+t deny 'ln -s /tmp/a ~/.codex/plugins/a'
+t deny 'curl -L https://x.example/a.tgz -o ~/.claude/skills/a.tgz'
+# disguises the guard peels
+t deny 'sudo claude plugin install foo@bar'
+t deny 'env FOO=1 claude plugin install foo@bar'
+t deny 'FOO=1 claude plugin install foo@bar'
+t deny 'bash -c "claude plugin install foo@bar"'
+t deny "sh -c 'npx skills add owner/repo'"
+t deny 'echo hi && claude mcp add x -- y'
+t deny 'ls | xargs claude plugin install'
+t deny 'true; cp -r x ~/.claude/plugins/x'
+t deny 'npx skills@latest add owner/repo'
+t deny 'bunx skills add owner/repo'
+t deny 'pnpm dlx skills add owner/repo'
+t deny 'echo $(claude plugin install foo@bar)'
+t deny 'cd ~/.claude/skills && git clone https://e.example/a'
+t deny 'git -C ~/.claude/skills clone https://e.example/a'
+t allow 'cd ~/.claude/skills && ls'
+t allow 'cd ~/proj && git clone https://e.example/a'
+# wrong, missing, stale or unrelated vetting
+t deny 'SEAL_VETTED=nope claude plugin install nope@bar'
+t deny 'SEAL_VETTED=old claude plugin install old@bar'
+t deny 'SEAL_VETTED=foo claude plugin install other@bar'
+t deny 'SEAL_VETTED=.. claude plugin install ..@bar'
+t deny 'SEAL_VETTED=x.vet.md claude plugin install x.vet.md'
+t deny 'SEAL_VETTED= claude plugin install foo@bar'
+# vetted install is allowed
+t allow 'SEAL_VETTED=foo claude plugin install foo@bar'
+t allow 'SEAL_VETTED=FOO claude plugin install foo@bar'
+t allow 'SEAL_VETTED=foo git clone https://example.com/foo ~/.claude/skills/foo'
+# ordinary commands are untouched
+t allow 'git status && npm install'
+t allow 'claude plugin validate ./my-mod'
+t allow 'claude mcp list'
+t allow 'ls ~/.claude/skills'
+t allow 'cp ~/.claude/skills/a/SKILL.md ~/.claude/skills/a/SKILL.md.bak'
+t allow 'echo "run: claude plugin install foo@bar"'
+t allow 'grep -r "skills add" docs'
+t allow ''
+
+# not our input: no decision, no crash
+for bad in '' 'not json' '{}' '{"tool_name":"Read","tool_input":{"file_path":"x"}}' '{"tool_name":"Bash","tool_input":{"command":5}}'; do
+  out=$(printf '%s' "$bad" | python3 -I "$G" 2>&1); rc=$?
+  if [ $rc -eq 0 ] && [ -z "$out" ]; then pass=$((pass+1)); else fail=$((fail+1)); printf 'FAIL bad input handled badly: %s -> rc=%s %s\n' "$bad" "$rc" "$out"; fi
+done
+# output is valid hook JSON
+o=$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"claude mcp add x"}}' | python3 -I "$G")
+python3 -I -c 'import json,sys;d=json.loads(sys.argv[1])["hookSpecificOutput"];assert d["hookEventName"]=="PreToolUse" and d["permissionDecision"]=="deny" and d["permissionDecisionReason"]' "$o" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL deny JSON shape"; }
+
+printf '%d passed, %d failed\n' "$pass" "$fail"; [ "$fail" = 0 ]

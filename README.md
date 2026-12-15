@@ -50,3 +50,43 @@ License: MIT
 ## Tests
 
 `bash tests/run.sh` builds its hostile fixtures in a temp folder (nothing hostile is stored in the repo) and checks 40 behaviours: no git config execution, hidden code, forged report lines, pin/verify tampering, dependency grammar, injection and FIFO traps. Passes on macOS (bash 3.2) and Ubuntu 24.04 (bash 5.2, run as non-root). Tests are regression tests, not proof of safety.
+
+## seal-guard: a hook that makes the agent vet first
+
+`guard/seal-guard.py` is a Claude Code `PreToolUse` hook for the `Bash` tool. It refuses commands that
+put outside code into Claude and tells the agent how to proceed:
+
+- plugin and marketplace installs, MCP server adds, skills-CLI adds (`npx`, `bunx`, `pnpm dlx`, `yarn dlx`, `npm exec`);
+- `git clone`, `unzip`, `tar`, `curl`, `wget` into `~/.claude/skills`, `~/.claude/plugins` (also `.hermes`, `.codex`);
+- `cp`, `mv`, `rsync`, `ln` into those folders from a source outside them;
+- the same behind `sudo`, `env`, `VAR=x`, `xargs`, `bash -c '...'`, `$(...)` and backticks.
+
+An install goes through only when the command starts with `SEAL_VETTED=<name>`, the command text mentions
+`<name>`, and `$VET_QUARANTINE/<name>.vet.sha256` (written by `vet.sh`) is younger than 24 hours
+(`SEAL_MAX_AGE_HOURS` changes that). So the agent has to run `vet.sh` first, read the report, and
+you can answer yes or no before anything is installed.
+
+Add it to `~/.claude/settings.json` (use your own path):
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "Bash",
+        "hooks": [{ "type": "command", "command": "python3 -I /path/to/skill-seal/guard/seal-guard.py" }] }
+    ]
+  }
+}
+```
+
+`bash guard/test.sh` runs 48 checks. The hook follows the documented hook contract: it reads the tool call
+as JSON on stdin and answers with `permissionDecision: "deny"`; for any input it does not understand it
+makes no decision.
+
+**What it is not.** It reads command text, so it is a speed bump for an agent that forgets to vet, not a
+security boundary. It does not stop: variables or `eval` that build the command (`CB=claude; $CB plugin ...`),
+a script or `python -c` that runs the install, an install done outside Claude (your own terminal),
+or edits made by a tool other than Bash (for example the Write tool). `SEAL_VETTED=<name>` only proves that
+`vet.sh` ran and pinned a copy under that name within 24 hours; it does not say the package is safe,
+and an agent can type the variable itself. A harmless command that merely contains install-looking text
+inside a heredoc may be refused: put such text in a file with the Write tool instead.
