@@ -46,3 +46,7 @@ Install-time hooks, network calls, telemetry words, piped installers, dynamic co
 - Tested on macOS (bash 3.2) only. It needs `bash`, `git`, `grep`, `find`, `od` and `shasum`. A 40 MB package takes about a minute.
 
 License: MIT
+
+## Tests
+
+`bash tests/run.sh` builds its hostile fixtures in a temp folder (nothing hostile is stored in the repo) and checks 40 behaviours: no git config execution, hidden code, forged report lines, pin/verify tampering, dependency grammar, injection and FIFO traps. Passes on macOS (bash 3.2) and Ubuntu 24.04 (bash 5.2, run as non-root). Tests are regression tests, not proof of safety.
