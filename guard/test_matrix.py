@@ -103,8 +103,10 @@ for inst, w in itertools.product(INSTALLS, WRAPS):
     # no vetting: always refused
     check("deny", cmd, "(unvetted)")
     # vetted, fresh, right name: allowed
-    check("allow", "SEAL_VETTED=foo " + cmd, "(vetted)")
-    check("allow", "SEAL_VETTED=FOO " + cmd, "(vetted, upper case name)")
+    # piped input to xargs adds arguments the hook cannot see: refused even when vetted
+    ok = "deny" if ("xargs" in w and "&&" not in inst) else "allow"  # in "cd X && git clone" xargs feeds cd, not the clone
+    check(ok, "SEAL_VETTED=foo " + cmd, "(vetted)")
+    check(ok, "SEAL_VETTED=FOO " + cmd, "(vetted, upper case name)")
     # vetted name that the command does not mention, or a pin that does not exist / is stale
     other = build(inst, "zzz")
     ocmd = wrap(w, other)
