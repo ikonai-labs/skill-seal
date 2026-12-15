@@ -128,11 +128,17 @@ except Exception as e:
 if not isinstance(s,dict): print("scripts is not an object: read it by hand"); sys.exit()
 for k in ("preinstall","install","postinstall","prepare","prepublish","prepublishOnly","prepack","postpack"):
     if k in s: print("%s: %s" % (k, str(s[k])[:300]))
-for sec in ("dependencies","devDependencies","optionalDependencies"):
-    deps=d.get(sec,{}) if isinstance(d,dict) else {}
-    if isinstance(deps,dict):
-        for n,v in deps.items():
-            if isinstance(v,str) and not (re.fullmatch(r"[\^~<>=*xXv\s|-]*\d[\w.+\-\s<>=^~|*xX]*",v) or re.fullmatch(r"[A-Za-z][A-Za-z0-9._-]*",v) or v.strip()=="*"): print("dependency that is not a plain version (%s): %s: %s" % (sec,str(n)[:60],v[:120]))' 2>&1 | cleanlines | while IFS= read -r line; do printf '    %s: %s\n' "$rel" "$line"; done
+def plain(v):
+    if re.search(r"(?i)\.(tgz|tar|tar\.gz|zip)$",v) or any(c in v for c in "/\\:#@"): return False
+    return bool(re.fullmatch(r"[\^~<>=*xXv\s|-]*\d[\w.+\-\s<>=^~|*xX]*",v) or re.fullmatch(r"[A-Za-z][A-Za-z0-9._-]*",v) or v.strip()=="*")
+def walk(sec,deps,depth=0):
+    if not isinstance(deps,dict) or depth>4: return
+    for n,v in deps.items():
+        if isinstance(v,str):
+            if not plain(v): print("dependency that is not a plain version (%s): %s: %s" % (sec,str(n)[:60],v[:120]))
+        else: walk(sec,v,depth+1)
+for sec in ("dependencies","devDependencies","optionalDependencies","peerDependencies","overrides","resolutions"):
+    walk(sec,d.get(sec,{}) if isinstance(d,dict) else {})' 2>&1 | cleanlines | while IFS= read -r line; do printf '    %s: %s\n' "$rel" "$line"; done
   else
     head -c 1000000 "$f" | grep -aE 'install|prepare|prepack' | cleanlines | head -5 | while IFS= read -r line; do printf '    %s (python3 missing, raw line): %s\n' "$rel" "$line"; done
   fi
