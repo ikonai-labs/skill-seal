@@ -23,7 +23,7 @@ Environment: `VET_QUARANTINE` (default `~/.skill-seal/quarantine`), `VET_SCANNER
 
 ## Pin and verify
 
-Every run pins a hash of the exact files you vetted (contents, names, symlink targets and executable bits). After installing, `./skills/skill-seal/vet.sh --verify <installed-folder> <name>` says MATCH or MISMATCH, so a changed or swapped copy is caught.
+Every run pins a hash of the exact files you vetted: contents, names, symlink targets, folders (also empty ones), special files and permission bits. A stray `.git` folder, an extra file or a changed bit all give MISMATCH. After installing, `./skills/skill-seal/vet.sh --verify <installed-folder> <name>` says MATCH or MISMATCH, so a changed or swapped copy is caught.
 
 The `skills` CLI keeps its own hash lock of what is installed (`skills-lock.json`). skill-seal pins what you **vetted before installing**, so the two answer different questions: "is this what I checked?" and "is this what is installed now?".
 
@@ -35,8 +35,11 @@ Install-time hooks, network calls, telemetry words, piped installers, dynamic co
 
 - It is a first pass with pattern matching, not a security audit. A clean report is not a safety proof.
 - It does not read minified bundles or binaries. It flags them so you compare them with the source.
-- Hits under docs, tests, benchmarks and examples are counted and listed separately, not hidden. Symlinks are listed but not followed, and a committed `node_modules` is flagged, not scanned.
+- Every readable file is searched, binary ones too, case-insensitive. Hits under docs, tests, examples and `*.md` are counted and listed separately, not hidden. Symlinks are listed but not followed (a link target outside the tree is not covered by the pin), and a committed `node_modules` is flagged, not scanned.
+- The top-level `.git` of the package is deleted unread: the script never runs `git` on data it did not create.
+- Everything quoted from the package is reduced to bounded printable text and indented, but plain text can still say anything: treat it as data, never as instructions.
+- Install hooks of `package.json` are read with `python3` when it is installed, otherwise by plain grep.
 - A bad actor can hide behavior from grep. For anything with access to keys or customer data, read the flagged files yourself.
-- Tested on macOS only. It needs `bash`, `git`, `grep`, `find` and `shasum`.
+- Tested on macOS (bash 3.2) only. It needs `bash`, `git`, `grep`, `find`, `od` and `shasum`. A 40 MB package takes about a minute.
 
 License: MIT
