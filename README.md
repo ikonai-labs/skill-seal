@@ -81,7 +81,7 @@ Add it to `~/.claude/settings.json` (use your own path):
 }
 ```
 
-`bash guard/test.sh` runs 104 hand-written cases and `python3 guard/test_matrix.py` runs 9054 generated checks (30 install forms x 20 disguises x vetting states, a benign-command list, 3000 random and 17 huge hostile inputs, timing). Both pass on macOS and on Linux with Python 3.8, 3.9, 3.12 and 3.13. Run on 1082 real commands from one working session, 6 were refused: all six contain an install command as text inside a heredoc or ssh script, none was an ordinary command. The hook follows the documented hook contract: it reads the tool call
+`bash guard/test.sh` runs 136 hand-written cases and `python3 guard/test_matrix.py` runs 9054 generated checks (30 install forms x 20 disguises x vetting states, a benign-command list, 3000 random and 17 huge hostile inputs, timing). Both pass on macOS and on Linux with Python 3.8, 3.9, 3.12 and 3.13. An independent reviewer found real bypasses in an earlier version (a full path to `claude`, shell keywords such as `then`/`do`, wrappers with options, `${HOME}` paths, `cd` into a skills folder); the hook now looks for the install words anywhere in the command instead of only at the start of a piece, and each of those cases is a test. Run on 1082 real commands from one working session, 16 were refused: all contain an install command or a `cd` into a skills folder as text inside a heredoc or ssh script, none was an ordinary command. The hook follows the documented hook contract: it reads the tool call
 as JSON on stdin and answers with `permissionDecision: "deny"`; for any input it does not understand it
 makes no decision.
 
@@ -90,5 +90,5 @@ security boundary. It does not stop: variables or `eval` that build the command 
 a script or `python -c` that runs the install, an install done outside Claude (your own terminal),
 or edits made by a tool other than Bash (for example the Write tool). Every install in the command must name the vetted name as a whole word, but paths are matched as text: `..`, symlinks and unusual path spellings are not resolved, and a copy out of a skills folder is treated like an install. `SEAL_VETTED=<name>` only proves that
 `vet.sh` ran and pinned a copy under that name within 24 hours; it does not say the package is safe,
-and an agent can type the variable itself. A harmless command that merely contains install-looking text
+and an agent can type the variable itself. For `claude plugin install`, `claude mcp add` and similar, the hook ties the install to the vetted NAME, not to the vetted source: `claude plugin install foo@other-marketplace` or an MCP server called `foo` that runs a different command passes if `foo` was vetted. Compare the source yourself. A `cd` into a skills folder followed by a download tool (`curl`, `tar`, `git clone`) is refused even when the download goes elsewhere. Commands over 100000 characters are refused. A harmless command that merely contains install-looking text
 inside a heredoc or an ssh script is refused too: put such text in a file with the Write tool instead. If the command cannot be analysed (for example it nests shells too deep) it is refused, not allowed.

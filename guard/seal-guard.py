@@ -2,76 +2,80 @@
 """seal-guard: a Claude Code PreToolUse hook for the Bash tool.
 
 It refuses commands that put outside code into Claude (plugin, MCP server and skill installs,
-copies into ~/.claude/skills or ~/.claude/plugins) unless the command starts with
+anything that writes into ~/.claude/skills or ~/.claude/plugins) unless the command starts with
 SEAL_VETTED=<name> and skill-seal has pinned a fresh vetted copy called <name>.
 
-This is a speed bump for an agent that forgets to vet, NOT a security boundary: it reads
+This is a reminder for an agent that forgets to vet, NOT a security boundary: it reads
 command text, and text can be disguised. See the README.
+
+Design: the words of an install are looked for ANYWHERE in the command (after quotes, `${...}`,
+`/./` and `//` are normalised), not only at the start of a segment, so wrappers, keywords,
+full paths and shell flags do not hide them. Anything the hook cannot analyse is refused.
 """
 import json, os, re, shlex, sys, time
 
 MAX_AGE_H = float(os.environ.get("SEAL_MAX_AGE_HOURS", "24"))
 QUARANTINE = os.environ.get("VET_QUARANTINE") or os.path.expanduser("~/.skill-seal/quarantine")
+MAX_LEN = 100000  # longer commands are refused: analysing them is not worth the time
 
 TARGET = r"(?i:\.(claude|hermes|codex)/+(skills|plugins)\b)"
-INSTALLS = [
-    r"^claude\s+plugins?\s+(install|i|marketplace\s+add)\b",
-    r"^claude\s+mcp\s+add(-json)?\b",
-    r"^(npx|bunx|pnpm\s+dlx|yarn\s+dlx|npm\s+exec)\s+(-\S+\s+)*skills(@\S+)?\s+(add|install)\b",
-    r"^npx\s+(-\S+\s+)*claude-code-templates\b",
-    r"^(git\s+clone|unzip|tar|curl|wget)\b[^\n]*" + TARGET,
+DOTDIR = r"(?i:\.(claude|hermes|codex)/*(?=\s|$))"
+
+# Installs through a CLI: searched anywhere in the normalised command, up to the next separator.
+CLI_PATTERNS = [
+    r"\bclaude\b[^;&|\n]*?\bplugins?\s+(?:install|i|marketplace\s+add)\b",
+    r"\bclaude\b[^;&|\n]*?\bmcp\s+add(?:-json)?\b",
+    r"\b(?:npx|bunx|pnpx|pnpm|yarn|npm)\b[^;&|\n]*?\bskills(?:@\S+)?\s+(?:add|install|i)\b",
+    r"\bnpx\b[^;&|\n]*?\bclaude-code-templates\b",
 ]
-COPIERS = ("cp", "mv", "rsync", "ln", "install")
-WRAPPERS = {"sudo", "env", "command", "exec", "time", "nohup", "xargs", "builtin"}
-SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
-EVALS = {"eval"}
+COPIERS = ("cp", "mv", "rsync", "ln", "install", "ditto")
+WRITERS = {"unzip", "tar", "bsdtar", "curl", "wget", "ditto", "tee", "dd", "gh", "npm", "npx", "pnpm", "pnpx",
+           "yarn", "uv", "bunx"}
+NOT_EXECUTED = {"echo", "printf", "grep", "rg"}
+GIT_WRITE = ("clone", "submodule", "pull", "fetch", "checkout", "worktree", "init", "apply", "am")
+READONLY = {"ls", "cat", "grep", "rg", "find", "stat", "head", "tail", "wc", "diff", "du", "file", "tree"}
+
 
 class TooComplex(Exception):
     pass
 
-def segments(cmd, depth=0):
-    """Split on ; & | newlines ` ( ) { } $(, then peel env assignments, wrappers, eval and `bash -c '...'`."""
-    if depth > 8:
-        raise TooComplex("nested too deep")
+
+def normalise(cmd):
+    """Make different spellings of the same path look alike. Quotes and backslashes name nothing."""
+    cmd = re.sub(r"\$\{[^}]*\}", "$V", cmd)
+    cmd = re.sub(r"['\"\\]", "", cmd)
+    cmd = re.sub(r"/(\./)+", "/", cmd)
+    cmd = re.sub(r"/{2,}", "/", cmd)
+    return cmd
+
+
+def segments(norm):
+    """Split a normalised command on ; & | newline ` ( ) $( and brace groups."""
     out = []
-    for part in re.split(r"[;&|\n`(){}]+|\$\(", cmd):
-        part = re.sub(r"['\"\\]", "", part).strip().lstrip("!").strip()  # quotes and backslashes name nothing
-        for _ in range(8):
-            part = re.sub(r"^(\w+=\S*\s+)+", "", part)          # VAR=x cmd
-            words = part.split(None, 1)
-            if not words:
-                break
-            w = os.path.basename(words[0])
-            rest = words[1] if len(words) > 1 else ""
-            if w in WRAPPERS:
-                part = rest.lstrip("-").strip() if rest.startswith("-") and w == "env" else rest
-                continue
-            if w in EVALS:
-                out.extend(segments(rest.strip().strip("'\""), depth + 1))
-                part = ""
-                break
-            if w in SHELLS and re.match(r"-\w*c\b", rest):
-                inner = re.sub(r"^-\w*c\s+", "", rest).strip()
-                out.extend(segments(inner.strip("'\""), depth + 1))
-                part = ""
-            break
-        else:
-            raise TooComplex("too many wrappers")
-        out.append(part)
+    for part in re.split(r"[;&|\n`()]+|\$\(|(?:^|\s)\{\s|\s\}(?:\s|$)", norm):
+        part = (part or "").strip()
+        if part:
+            out.append(part)
     return out
 
-def copies_in(seg):
-    """cp/mv/ln/install/rsync whose DESTINATION is a skills or plugins folder and which takes a source from outside them.
-    Destination: the value of -t / --ta* (--target-directory and its unambiguous prefixes, also in clusters such as -rt DIR
-    or -rtDIR) for cp, mv, ln, install; otherwise the last path."""
+
+def words_of(seg):
     try:
-        words = shlex.split(seg)
+        return shlex.split(seg)
     except ValueError:
-        words = seg.split()
-    if not words or os.path.basename(words[0]) not in COPIERS:
+        return seg.split()
+
+
+def copies_in(seg, in_target):
+    """cp/mv/ln/install/rsync/ditto whose DESTINATION is a skills or plugins folder and which takes a source from
+    outside them. Destination: the value of -t / --t* (also in clusters), else the last path ('.' counts as the
+    target after a cd into it). Ambiguous option clusters are judged under both readings."""
+    words = words_of(seg)
+    idx = next((i for i, w in enumerate(words) if os.path.basename(w) in COPIERS), None)
+    if idx is None:
         return False
-    tool = os.path.basename(words[0])
-    rest = [w for w in words[1:] if w != "--"]
+    tool = os.path.basename(words[idx])
+    rest = [w for w in words[idx + 1:] if w != "--"]
     dest, srcs, i = None, [], 0
     while i < len(rest):
         w = rest[i]
@@ -91,37 +95,83 @@ def copies_in(seg):
         elif not w.startswith("-"):
             srcs.append(w)
         i += 1
-    # Fail closed on ambiguous clusters: judge both readings, the parsed -t value and the last path.
     allpos = [w for w in rest if not w.startswith("-")]
     readings = []
     if dest is not None:
         readings.append((dest, srcs))
     if len(allpos) >= 2:
         readings.append((allpos[-1], allpos[:-1]))
-    return any(re.search(TARGET, d) and any(not re.search(TARGET, x) for x in ss) for d, ss in readings)
 
-FETCHERS = r"^(git\s+clone|unzip|tar|curl|wget)\s+\S"
+    def is_target(d):
+        return bool(re.search(TARGET, d)) or (in_target and d in (".", "./", "*"))
+
+    return any(is_target(d) and any(not re.search(TARGET, x) for x in ss) for d, ss in readings)
+
+
+def has_writer(seg):
+    words = [os.path.basename(w) for w in words_of(seg)]
+    for i, w in enumerate(words):
+        if w in WRITERS and i + 1 < len(words):   # a bare `tar` names nothing to fetch
+            return True
+    return "git" in words and any(g in words for g in GIT_WRITE)
+
+
+def first_word(seg):
+    w = seg.split(None, 1)
+    return os.path.basename(w[0]) if w else ""
+
+
+def cli_installs(segs):
+    """Every CLI install, from the CLI name to the end of its segment. Text that is only printed is not run."""
+    found = []
+    for seg in segs:
+        if first_word(seg) in NOT_EXECUTED:
+            continue
+        for pat in CLI_PATTERNS:
+            m = re.search(pat, seg)
+            if m:
+                found.append(seg[m.start():].strip())
+                break
+    return found
+
 
 def install_segments(cmd):
-    """Every segment that installs something. The single source of truth for what counts as an install."""
-    segs = segments(cmd)
-    in_target = bool(re.search(r"\bcd\s+\S*" + TARGET, cmd))
-    found = []
+    """Every piece of the command that installs something. The single source of truth for what counts as one."""
+    if len(cmd) > MAX_LEN:
+        raise TooComplex("command too long")
+    norm = normalise(cmd)
+    segs = segments(norm)
+    found = [s for s in cli_installs(segs) if not re.search(r"\s(--help|-h)(\s|$)", s)]
+    in_target = bool(re.search(r"\b(?:cd|pushd)\s+\S*" + TARGET, norm))
+    in_dot = bool(re.search(r"\b(?:cd|pushd)\s+\S*" + DOTDIR, norm))
     for s in segs:
-        if (any(re.search(p, s) for p in INSTALLS) or copies_in(s)
-                or re.search(r"^git\s+-C\s+\S*" + TARGET + r"\S*\s+clone\b", s)
-                or (in_target and re.search(FETCHERS, s))):
+        if s in found or any(f in s for f in found):
+            continue
+        mentions = bool(re.search(TARGET, s))
+        if first_word(s) in NOT_EXECUTED and not (mentions and re.search(r">>?\s*\S*" + TARGET, s)):
+            continue
+        hit = (
+            copies_in(s, in_target)
+            or (mentions and has_writer(s) and first_word(s) not in READONLY)
+            or (mentions and bool(re.search(r">>?\s*\S*" + TARGET, s)))
+            or (in_target and has_writer(s) and first_word(s) not in READONLY)
+            or (in_dot and re.search(r"\b(skills|plugins)\b", s) and (has_writer(s) or copies_in(s, True)))
+            or bool(re.search(r"\bgit\b[^;&|]*\s-C\s+\S*" + TARGET + r"\S*\s+(clone|submodule|pull)\b", s))
+        )
+        if hit:
             found.append(s)
     return found
+
 
 def is_install(cmd):
     return bool(install_segments(cmd))
 
+
 VALUE_FLAGS = {
     "plugin": ("-s", "--scope", "--config", "--accept-command", "--marketplace"),
     "mcp": ("-s", "--scope", "-t", "--transport", "-e", "--env", "-H", "--header"),
-    "skills": (),
 }
+
 
 def parse_args(words, value_flags):
     """-> (positionals, {flag: value}). A flag in value_flags takes the next word (or --flag=value); others take none."""
@@ -138,49 +188,94 @@ def parse_args(words, value_flags):
         i += 1
     return pos, vals
 
+
 def base_name(x):
     x = x.split("@", 1)[0] if "@" in x and "/" not in x.split("@", 1)[0] else x
     x = x.rstrip("/").rsplit("/", 1)[-1]
     return re.sub(r"\.git$", "", x).lower()
 
+
 def token_in(text, name):
     token = r"(?<![A-Za-z0-9._-])" + re.escape(name) + r"(?:\.(?:git|zip|tgz|tar|tar\.gz))?(?![A-Za-z0-9_-])(?!\.[A-Za-z0-9])"
     return bool(re.search(token, text.lower()))
 
+
 def known_form(seg, name):
     """True/False for the plugin, MCP and skills-CLI forms (exactly one thing is installed and it must be `name`);
-    None for any other form."""
-    w = seg.split()
-    if re.match(r"^claude\s+plugins?\s+(install|i)\b", seg):
-        pos, vals = parse_args(w[3:], VALUE_FLAGS["plugin"])
+    None for any other form. A plugin or MCP install cannot be tied to the vetted SOURCE, only to the name."""
+    m = re.search(r"\bclaude\b[^;&|\n]*?\bplugins?\s+(?:install|i)\b(.*)$", seg)
+    if m:
+        pos, vals = parse_args(m.group(1).split(), VALUE_FLAGS["plugin"])
         if len(pos) != 1 or base_name(pos[0]) != name:
             return False
         return "--marketplace" not in vals or token_in(vals["--marketplace"], name)
-    if re.match(r"^claude\s+plugins?\s+marketplace\s+add\b", seg):
-        pos, _ = parse_args(w[4:], VALUE_FLAGS["plugin"])
+    m = re.search(r"\bclaude\b[^;&|\n]*?\bplugins?\s+marketplace\s+add\b(.*)$", seg)
+    if m:
+        pos, _ = parse_args(m.group(1).split(), VALUE_FLAGS["plugin"])
         return len(pos) == 1 and base_name(pos[0]) == name
-    m = re.match(r"^claude\s+mcp\s+add(-json)?\s+(.*)$", seg)
+    m = re.search(r"\bclaude\b[^;&|\n]*?\bmcp\s+add(-json)?\s+(.*)$", seg)
     if m:
         pre = m.group(2).split(" -- ", 1)[0].split()
         pos, vals = parse_args(pre, VALUE_FLAGS["mcp"])
         if not pos or pos[0].lower() != name:
             return False
         extra = len(pos) - 1
-        if m.group(1):                      # add-json NAME JSON
-            return extra in (0, 1)   # the JSON may have been split off by the segment splitter
+        if m.group(1):                      # add-json NAME JSON (the JSON may have been split off)
+            return extra in (0, 1)
         if extra == 0:
             return True
         return extra == 1 and vals.get("--transport", vals.get("-t", "")) in ("http", "sse")  # NAME URL
-    m = re.match(r"^(?:npx|bunx|pnpm\s+dlx|yarn\s+dlx|npm\s+exec)\s+(?:-\S+\s+)*skills(?:@\S+)?\s+(?:add|install)\s+(.*)$", seg)
+    m = re.search(r"\b(?:npx|bunx|pnpx|pnpm|yarn|npm)\b[^;&|\n]*?\bskills(?:@\S+)?\s+(?:add|install|i)\s+(.*)$", seg)
     if m:
-        pos, _ = parse_args(m.group(1).split(), VALUE_FLAGS["skills"])
+        pos = [w for w in m.group(1).split() if not w.startswith("-")]
         return len(pos) == 1 and base_name(pos[0]) == name
     return None
+
+
+def vetted_source(name):
+    """The source that vet.sh was given for `name` (first line of <name>.vet.src), or None."""
+    try:
+        with open(os.path.join(QUARANTINE, name + ".vet.src"), errors="replace") as f:
+            line = f.readline().strip()
+        return line or None
+    except OSError:
+        return None
+
+
+def source_tail(src):
+    s = src.lower().strip()
+    s = re.sub(r"^(?:[a-z+]+://|git@)", "", s)
+    s = s.replace(":", "/")
+    s = re.sub(r"\.git$", "", s.rstrip("/"))
+    parts = [p for p in s.split("/") if p]
+    return "/".join(parts[-2:]) if len(parts) >= 2 else (parts[0] if parts else "")
+
+
+def bound_to_source(seg, name):
+    """With a recorded source: the segment must mention it (its last two path parts) or the quarantine copy."""
+    src = vetted_source(name)
+    if src is None:
+        return None
+    flat = re.sub(r"\.git\b", "", seg.lower().replace(":", "/"))
+    flat = re.sub(r"/{2,}", "/", flat)
+    tail = source_tail(src)
+    if tail and tail in flat:
+        return True
+    return os.path.join(QUARANTINE, name).lower() in flat
+
 
 def names_vetted(seg, name):
     seg = re.sub(r"\s#.*$", "", seg)  # a shell comment names nothing
     known = known_form(seg, name)
-    return known if known is not None else token_in(seg, name)
+    if known is not None:
+        return known
+    bound = bound_to_source(seg, name)
+    if bound is not None:
+        return bound
+    # the destination names nothing: copying /tmp/evil into skills/foo is not the vetted foo
+    outside = " ".join(w for w in seg.split() if not re.search(TARGET, w))
+    return token_in(outside, name)
+
 
 def refusal(cmd):
     how = ("seal-guard: vet it first. 1) run skill-seal's vet.sh on the source (it copies into quarantine "
@@ -193,6 +288,7 @@ def refusal(cmd):
     if name in ("", ".", "..") or ".vet." in name:
         return "seal-guard: bad name '%s'. %s" % (name, how)
     for seg in install_segments(cmd):
+        seg = re.sub(r"^\s*(?:(?:env|sudo|command|exec|time|nohup)\s+|[A-Za-z_][A-Za-z0-9_]*=\S*\s+)+", "", seg)   # the marker and other env assignments name nothing
         if not names_vetted(seg, name):
             return "seal-guard: every install in the command must be the vetted '%s'; this one is not: %s. %s" % (name, seg[:80], how)
     pin = os.path.join(QUARANTINE, name + ".vet.sha256")
@@ -204,6 +300,7 @@ def refusal(cmd):
         return "seal-guard: the vetting of '%s' is older than %g h. %s" % (name, MAX_AGE_H, how)
     return None
 
+
 def decide(cmd):
     """None to let the command through, or the reason to refuse it. Fails closed if the command cannot be analysed."""
     try:
@@ -212,6 +309,7 @@ def decide(cmd):
         return refusal(cmd)
     except Exception as e:
         return "seal-guard: could not analyse this command (%s); refusing to be safe." % type(e).__name__
+
 
 def main():
     try:
@@ -226,6 +324,7 @@ def main():
         return
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
           "permissionDecision": "deny", "permissionDecisionReason": why}}))
+
 
 if __name__ == "__main__":
     main()
