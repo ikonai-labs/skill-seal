@@ -3,8 +3,12 @@
 # Usage: vet.sh <git-url-or-local-folder> [name]
 # Env: VET_QUARANTINE (default ~/.skill-seal/quarantine), VET_SCANNER (optional scanner command that takes a folder)
 set -u
-tree_hash() { # stable hash of all files in a folder (names and contents), .git ignored
-  ( cd "$1" && find . -type f -not -path './.git/*' -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256 | shasum -a 256 | cut -d' ' -f1 )
+tree_hash() { # hash of file contents and names, symlink targets and executable bits; .git ignored
+  ( cd "$1" && {
+      find . -type f -not -path './.git/*' -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256
+      find . -type l -not -path './.git/*' -print0 | LC_ALL=C sort -z | while IFS= read -r -d '' l; do printf 'link %s -> %s\n' "$l" "$(readlink "$l")"; done
+      find . -type f -perm -u+x -not -path './.git/*' -print0 | LC_ALL=C sort -z | while IFS= read -r -d '' x; do printf 'exec %s\n' "$x"; done
+    } | shasum -a 256 | cut -d' ' -f1 )
 }
 if [ "${1:-}" = "--verify" ]; then # vet.sh --verify <installed-folder> <name>: is the installed copy exactly what was vetted?
   q="${VET_QUARANTINE:-$HOME/.skill-seal/quarantine}"; pin="$q/${3:-}.vet.sha256"
@@ -27,21 +31,29 @@ rep="$q/$name.vet.md"; : > "$rep"
 say() { printf '%s\n' "$*" | tee -a "$rep"; }
 # Only real code files; docs, benchmarks, examples and tests are noise for this check.
 CODE='--include=*.js --include=*.mjs --include=*.cjs --include=*.ts --include=*.tsx --include=*.py --include=*.rs --include=*.go --include=*.sh --include=*.rb --include=*.toml --include=*.yml --include=*.yaml'
-EXC='--exclude-dir=.git --exclude-dir=node_modules --exclude-dir=tests --exclude-dir=test --exclude-dir=docs --exclude-dir=bench --exclude-dir=examples --exclude-dir=e2e --exclude-dir=__snapshots__ --exclude-dir=fixtures'
-hits() { # label, regex
-  local n; n=$(grep -rIE $CODE $EXC "$2" "$d" -l 2>/dev/null | wc -l | tr -d ' ')
-  say "- $1: $n file(s)"
-  [ "$n" -gt 0 ] && grep -rIE $CODE $EXC "$2" "$d" -l 2>/dev/null | head -5 | sed "s|$d/|    |" | tee -a "$rep"
+NOISE='(^|/)(tests?|docs|bench|examples|e2e|__snapshots__|fixtures)/'
+hits() { # label, regex. Nothing is skipped: hits under docs/tests/examples are counted and listed apart, not hidden.
+  local all quiet n m
+  all=$(grep -rIE $CODE --exclude-dir=.git --exclude-dir=node_modules "$2" "$d" -l 2>/dev/null | sed "s|$d/||")
+  quiet=$(printf '%s\n' "$all" | grep -vE "$NOISE" | grep -v '^$')
+  n=$(printf '%s' "$quiet" | grep -c .); m=$(printf '%s\n' "$all" | grep -cE "$NOISE")
+  say "- $1: $n file(s) in code, $m in docs/tests/examples/bench (read those if an install hook points there)"
+  [ "$n" -gt 0 ] && printf '%s\n' "$quiet" | head -5 | sed 's|^|    |' | tee -a "$rep"
+  [ "$m" -gt 0 ] && printf '%s\n' "$all" | grep -E "$NOISE" | head -3 | sed 's|^|    (noise dir) |' | tee -a "$rep"
 }
 say "# skill-seal report: $name ($(date -u '+%F %H:%M UTC'))"
 say "source: $src"; [ -d "$d/.git" ] && say "commit: $(git -C "$d" log -1 --format='%h %ad %an' 2>/dev/null)"
 say "size: $(du -sh "$d" | cut -f1), files: $(find "$d" -type f -not -path '*/.git/*' | wc -l | tr -d ' ')"
+nl=$(find "$d" -type l -not -path '*/.git/*' | wc -l | tr -d ' ')
+say "symlinks: $nl (not scanned: a link can point outside the tree)"
+[ "$nl" -gt 0 ] && find "$d" -type l -not -path '*/.git/*' | head -5 | while IFS= read -r l; do say "    ${l#$d/} -> $(readlink "$l")"; done
+[ -n "$(find "$d" -type d -name node_modules -not -path '*/.git/*' -print -quit)" ] && say "WARNING: committed node_modules found: it is NOT scanned here. Read it or reject the package."
 say; say "## 1. Scanner"
 if [ -n "${VET_SCANNER:-}" ] && [ -x "$VET_SCANNER" ]; then "$VET_SCANNER" "$d" 2>&1 | tail -20 | tee -a "$rep"
 elif command -v skillspector >/dev/null 2>&1; then skillspector scan "$d" --no-llm 2>&1 | tail -20 | tee -a "$rep"
 else say "no scanner configured (set VET_SCANNER): manual checks only"; fi
 say; say "## 2. Install-time hooks (run before you read anything)"
-for f in $(find "$d" -name package.json -not -path '*/node_modules/*' | head -20); do
+find "$d" -name package.json -not -path '*/node_modules/*' -print0 | while IFS= read -r -d '' f; do
   grep -HnE '"(preinstall|install|postinstall|prepare|prepublish)"' "$f" | sed "s|$d/||" | tee -a "$rep"
 done
 hits "setup.py / build.rs / install scripts" '(cmdclass|subprocess|os\.system)|Command::new'
