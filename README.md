@@ -92,3 +92,18 @@ or edits made by a tool other than Bash (for example the Write tool). Every inst
 `vet.sh` ran and pinned a copy under that name within 24 hours; it does not say the package is safe,
 and an agent can type the variable itself. For `claude plugin install`, `claude mcp add` and similar, the hook ties the install to the vetted NAME, not to the vetted source: `claude plugin install foo@other-marketplace` or an MCP server called `foo` that runs a different command passes if `foo` was vetted. Compare the source yourself. A `cd` into a skills folder followed by a download tool (`curl`, `tar`, `git clone`) is refused even when the download goes elsewhere. Commands over 100000 characters are refused. A harmless command that merely contains install-looking text
 inside a heredoc or an ssh script is refused too: put such text in a file with the Write tool instead. If the command cannot be analysed (for example it nests shells too deep) it is refused, not allowed.
+
+## Evidence Addendum (draft 0.2, not a standard)
+
+`spec/EVIDENCE-SPEC.md` describes a small `EVIDENCE.md` file that records four things signing, scanning and
+benchmarks do not: whether the checks themselves were shown able to fail (mutation results), how often they were
+wrong on real data, what an outside reviewer found, and what was NOT verified. Nobody has endorsed it, it is a
+draft by the authors of this repository, and a file that follows it is a record, not a certificate.
+
+`python3 evidence/check_evidence.py EVIDENCE.md` checks that a file is well formed and consistent with itself
+(for example: caught is not larger than applied, findings add up, the not-verified list is not empty). It does not
+check that the numbers are true and it runs nothing from the file. `bash evidence/test.sh` runs the validator
+against `evidence/fixtures/`, which is the conformance suite: `good/` must be accepted, `bad/` must be rejected
+with the rule named in the file name. The study behind it (what already exists, how small standards get made and
+adopted) is in `docs/EVIDENCE-RESEARCH.md`; this repository's own `EVIDENCE.md` is the first file written to it.
+

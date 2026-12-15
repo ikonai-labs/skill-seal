@@ -1,4 +1,7 @@
-# Evidence Addendum (draft 0.1)
+# Evidence Addendum (draft 0.1, superseded by spec/EVIDENCE-SPEC.md 0.2)
+
+The normative text is `spec/EVIDENCE-SPEC.md`. This page is the original sketch and the comparison with other
+work; where it differs from the specification, the specification wins.
 
 A small, human-readable file that sits next to a skill, plugin or MCP server and answers four
 questions that signing, scanning and benchmarks do not answer. It is meant to be used together with
