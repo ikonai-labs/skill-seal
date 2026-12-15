@@ -86,7 +86,7 @@ makes no decision.
 **What it is not.** It reads command text, so it is a speed bump for an agent that forgets to vet, not a
 security boundary. It does not stop: variables or `eval` that build the command (`CB=claude; $CB plugin ...`),
 a script or `python -c` that runs the install, an install done outside Claude (your own terminal),
-or edits made by a tool other than Bash (for example the Write tool). `SEAL_VETTED=<name>` only proves that
+or edits made by a tool other than Bash (for example the Write tool). Every install in the command must name the vetted name as a whole word, but paths are matched as text: `..`, symlinks and unusual path spellings are not resolved, and a copy out of a skills folder is treated like an install. `SEAL_VETTED=<name>` only proves that
 `vet.sh` ran and pinned a copy under that name within 24 hours; it does not say the package is safe,
 and an agent can type the variable itself. A harmless command that merely contains install-looking text
 inside a heredoc may be refused: put such text in a file with the Write tool instead.
