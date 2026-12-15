@@ -42,6 +42,8 @@ class TooComplex(Exception):
 
 def normalise(cmd):
     """Make different spellings of the same path look alike. Quotes and backslashes name nothing."""
+    if re.search(r"[A-Za-z0-9_.-]\$\{|\$\{[^}]*\}[A-Za-z0-9_-]", cmd) and re.search(r"(?i)skills|plugins|claude|hermes|codex|\.cl|\.he|\.co|sk\$|pl\$", cmd):
+        raise TooComplex("expansion glued into a word")   # sk${X}ills could be anything: refuse
     cmd = re.sub(r"\$\{[^}]*\}", "$V", cmd)
     cmd = re.sub(r"['\"\\]", "", cmd)
     cmd = re.sub(r"/(\./)+", "/", cmd)
@@ -141,7 +143,9 @@ def install_segments(cmd):
         raise TooComplex("command too long")
     norm = normalise(cmd)
     segs = segments(norm)
-    found = [s for s in cli_installs(segs) if not re.search(r"\s(--help|-h)(\s|$)", s)]
+    # only a bare help request is exempt: the help flag must come right after the subcommand and end the piece
+    found = [s for s in cli_installs(segs)
+             if not re.search(r"(?:install|i|add|add-json)\s+(?:--help|-h)\s*$", s)]
     in_target = bool(re.search(r"\b(?:cd|pushd)\s+\S*" + TARGET, norm))
     in_dot = bool(re.search(r"\b(?:cd|pushd)\s+\S*" + DOTDIR, norm))
     for s in segs:
@@ -259,7 +263,7 @@ def bound_to_source(seg, name):
     flat = re.sub(r"\.git\b", "", seg.lower().replace(":", "/"))
     flat = re.sub(r"/{2,}", "/", flat)
     tail = source_tail(src)
-    if tail and tail in flat:
+    if tail and re.search(r"(?<![a-z0-9._-])" + re.escape(tail) + r"(?![a-z0-9_-])(?!\.[a-z0-9])", flat):
         return True
     return os.path.join(QUARANTINE, name).lower() in flat
 
