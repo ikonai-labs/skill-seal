@@ -9,7 +9,23 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: bash tests/run.sh
+      - run: bash guard/test.sh
+      - run: python3 guard/test_matrix.py
+  python:
+    # the hook claims to work on Python 3.8 and later: run its tests on each minor version
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.8', '3.9', '3.10', '3.11', '3.12', '3.13']
+    runs-on: ubuntu-latest
+    name: python ${{ matrix.python-version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python3 --version
       - run: bash guard/test.sh
       - run: python3 guard/test_matrix.py

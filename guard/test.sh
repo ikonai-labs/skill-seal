@@ -166,6 +166,9 @@ for bad in '' 'not json' '{}' '{"tool_name":"Read","tool_input":{"file_path":"x"
   out=$(printf '%s' "$bad" | python3 -I "$G" 2>&1); rc=$?
   if [ $rc -eq 0 ] && [ -z "$out" ]; then pass=$((pass+1)); else fail=$((fail+1)); printf 'FAIL bad input handled badly: %s -> rc=%s %s\n' "$bad" "$rc" "$out"; fi
 done
+# every line of bypass_cases.txt got past an earlier version of the hook: each must be refused (pin 'foo' exists)
+while IFS= read -r line; do line="${line//<NL>/$'\n'}"; [ -n "$line" ] && t deny "$line"; done < "$HERE/bypass_cases.txt"
+
 # output is valid hook JSON
 o=$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"claude mcp add x"}}' | python3 -I "$G")
 python3 -I -c 'import json,sys;d=json.loads(sys.argv[1])["hookSpecificOutput"];assert d["hookEventName"]=="PreToolUse" and d["permissionDecision"]=="deny" and d["permissionDecisionReason"]' "$o" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL deny JSON shape"; }
