@@ -19,7 +19,7 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ['3.8', '3.9', '3.10', '3.11', '3.12', '3.13']
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # Python 3.8 and 3.9 builds exist only up to this Ubuntu release
     name: python ${{ matrix.python-version }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
