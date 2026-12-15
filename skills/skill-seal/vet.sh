@@ -129,12 +129,15 @@ if not isinstance(s,dict): print("scripts is not an object: read it by hand"); s
 for k in ("preinstall","install","postinstall","prepare","prepublish","prepublishOnly","prepack","postpack"):
     if k in s: print("%s: %s" % (k, str(s[k])[:300]))
 VER = r"v?(?:\d+|[xX*])(?:\.(?:\d+|[xX*])){0,2}(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"
-SIMPLE = r"(?:\^|~|<=|>=|<|>|=)? ?" + VER
-PART = SIMPLE + r"(?: +(?:- +)?" + SIMPLE + r")*"
-RANGE = PART + r"(?: ?\|\| ?" + PART + r")*"
+SIMPLE = r"(?:\^|~|<=|>=|<|>|=)?" + VER
+PART = SIMPLE + r"(?: (?:- )?" + SIMPLE + r")*"
+RANGE = PART + r"(?:\|\|" + PART + r")*"
 TAG = r"[A-Za-z][A-Za-z0-9._-]*"
 def plain(v):
-    v = v.strip()
+    if len(v) > 200: return False
+    v = re.sub(r"\s+", " ", v.strip())
+    v = re.sub(r"(\^|~|<=|>=|<|>|=) ", r"\1", v)
+    v = re.sub(r" ?\|\| ?", "||", v)
     if re.search(r"(?i)\.(tgz|tar|tar\.gz|zip)$", v) or any(c in v for c in "/\\:#@"): return False
     return v == "" or bool(re.fullmatch(RANGE, v, re.ASCII) or re.fullmatch(TAG, v, re.ASCII))
 def walk(sec, deps, depth=0):
