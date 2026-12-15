@@ -128,17 +128,27 @@ except Exception as e:
 if not isinstance(s,dict): print("scripts is not an object: read it by hand"); sys.exit()
 for k in ("preinstall","install","postinstall","prepare","prepublish","prepublishOnly","prepack","postpack"):
     if k in s: print("%s: %s" % (k, str(s[k])[:300]))
+VER = r"v?(?:\d+|[xX*])(?:\.(?:\d+|[xX*])){0,2}(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"
+SIMPLE = r"(?:\^|~|<=|>=|<|>|=)? ?" + VER
+PART = SIMPLE + r"(?: +(?:- +)?" + SIMPLE + r")*"
+RANGE = PART + r"(?: ?\|\| ?" + PART + r")*"
+TAG = r"[A-Za-z][A-Za-z0-9._-]*"
 def plain(v):
-    if re.search(r"(?i)\.(tgz|tar|tar\.gz|zip)$",v) or any(c in v for c in "/\\:#@"): return False
-    return bool(re.fullmatch(r"[\^~<>=*xXv\s|-]*\d[\w.+\-\s<>=^~|*xX]*",v) or re.fullmatch(r"[A-Za-z][A-Za-z0-9._-]*",v) or v.strip()=="*")
-def walk(sec,deps,depth=0):
-    if not isinstance(deps,dict) or depth>4: return
-    for n,v in deps.items():
-        if isinstance(v,str):
-            if not plain(v): print("dependency that is not a plain version (%s): %s: %s" % (sec,str(n)[:60],v[:120]))
-        else: walk(sec,v,depth+1)
+    v = v.strip()
+    if re.search(r"(?i)\.(tgz|tar|tar\.gz|zip)$", v) or any(c in v for c in "/\\:#@"): return False
+    return v == "" or bool(re.fullmatch(RANGE, v, re.ASCII) or re.fullmatch(TAG, v, re.ASCII))
+def walk(sec, deps, depth=0):
+    if not isinstance(deps, dict):
+        print("%s has an unexpected type: read it by hand" % sec); return
+    if depth > 6:
+        print("%s is nested too deep: read it by hand" % sec); return
+    for n, v in deps.items():
+        if isinstance(v, str):
+            if not plain(v): print("dependency that is not a plain version (%s): %s: %s" % (sec, str(n)[:60], v[:120]))
+        elif isinstance(v, dict): walk(sec, v, depth + 1)
+        else: print("dependency value of an unexpected type (%s): %s: read it by hand" % (sec, str(n)[:60]))
 for sec in ("dependencies","devDependencies","optionalDependencies","peerDependencies","overrides","resolutions"):
-    walk(sec,d.get(sec,{}) if isinstance(d,dict) else {})' 2>&1 | cleanlines | while IFS= read -r line; do printf '    %s: %s\n' "$rel" "$line"; done
+    if isinstance(d, dict) and sec in d: walk(sec, d[sec])' 2>&1 | cleanlines | while IFS= read -r line; do printf '    %s: %s\n' "$rel" "$line"; done
   else
     head -c 1000000 "$f" | grep -aE 'install|prepare|prepack' | cleanlines | head -5 | while IFS= read -r line; do printf '    %s (python3 missing, raw line): %s\n' "$rel" "$line"; done
   fi
