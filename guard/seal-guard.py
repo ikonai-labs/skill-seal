@@ -35,7 +35,7 @@ COPIERS = {"cp", "mv", "rsync", "ln", "install", "ditto"}
 NOT_EXECUTED = {"echo", "printf", "grep", "rg"}
 PLAIN_FETCHERS = {"cpio", "pax", "bsdcpio", "aria2c", "axel", "degit", "gdown", "unzip", "bsdtar", "7z", "7za", "7zr", "wget", "ditto", "tee", "dd", "scp", "sftp", "rclone",
                   "aws", "gsutil", "svn", "hg"}
-PKG_MANAGERS = {"npm", "pnpm", "yarn", "bun", "bunx", "pip", "pip3", "pipx", "uv"}
+PKG_MANAGERS = {"npm", "npx", "pnpm", "pnpx", "yarn", "bun", "bunx", "pip", "pip3", "pipx", "uv"}
 CARRIER_TOOLS = {"ssh", "su", "sudo", "watch", "timeout", "parallel", "tmux", "script", "flock", "doas", "runuser", "setsid",
                  "nohup", "nice", "chroot", "docker", "kubectl", "lxc", "sg", "stdbuf", "screen", "busybox", "command",
                  "builtin", "time", "exec"}
@@ -572,7 +572,7 @@ def copies_in(tool, args, in_target):
     def is_target(d):
         return tgt(d) or (in_target and d in (".", "./", "*"))
 
-    return any(is_target(d) and any(not INTERNAL.match(x) for x in ss) for d, ss in readings)
+    return any(is_target(d) and any((not INTERNAL.match(x)) or (".." in x.split("/")) for x in ss) for d, ss in readings)
 
 
 def git_sub(args):
@@ -615,13 +615,13 @@ def fs_hit(cw, redirs, in_t):
             continue
         if b in PLAIN_FETCHERS and args:
             return True
-        if b == "curl" and any(a in ("-o", "-O", "-J", "-OJ", "--output", "--output-dir", "--remote-name") or a.startswith("--output") or (a.startswith("-o") and len(a) > 2) for a in args):
+        if b == "curl" and any(a in ("-o", "-O", "-J", "-OJ", "--output", "--output-dir", "--remote-name") or a.startswith("--output") or re.fullmatch(r"-[A-Za-z]*[oOJ][A-Za-z0-9._/~-]*", a) for a in args):
             return True
         if b in ("tar", "gtar", "bsdtar") and args:
             if re.fullmatch(r"[A-Za-z]*x[A-Za-z]*", args[0]) or any(re.fullmatch(r"-[A-Za-z]*x[A-Za-z]*", a) for a in args) or "--extract" in args or "--get" in args:
                 return True
         if b == "git" and (git_sub(args) in GIT_FETCH or (git_sub(args) in ("checkout", "apply", "am", "restore", "reset", "merge", "rebase")
-                                                          and any(a == "-C" or a.startswith("--work-tree") for a in args))):
+                                                          and (in_t or mentions or any(a == "-C" or a.startswith("--work-tree") for a in args)))):
             return True
         if b.startswith("python") and "-m" in args and any(a in ("zipfile", "tarfile", "shutil", "pip") for a in args):
             return True

