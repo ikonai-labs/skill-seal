@@ -14,7 +14,7 @@ hex() { od -v -An -tx1 | tr -d ' \n'; }                       # names and link t
 clean1() { tr -cd '[:print:]' | cut -c1-"${1:-200}"; }        # one field: printable only, bounded
 cleanlines() { tr -cd '[:print:]\n' | cut -c1-300; }          # several lines of untrusted text: printable only, bounded
 usage() { echo "usage: vet.sh <git-url-or-folder> [name] | vet.sh --verify <installed-folder> <name>"; exit 2; }
-safe_name() { printf %s "$1" | tr -c 'A-Za-z0-9._-' '_'; }
+safe_name() { printf %s "$1" | tr -c 'A-Za-z0-9._-' '_' | tr 'A-Z' 'a-z'; }
 bad_name() { case "$1" in ""|.|..|*.vet.*|.hits.*) return 0;; esac; return 1; }
 
 # Hash of everything in a folder: file contents and names, symlink targets, directories (also empty ones),
@@ -26,6 +26,9 @@ tree_hash() {
       find . -type l -print0 | sort -z | while IFS= read -r -d '' l; do printf 'L %s %s\n' "$(printf '%s' "$l" | hex)" "$(readlink "$l" | hex)"; done
       find . -type d -print0 | sort -z | while IFS= read -r -d '' x; do printf 'D %s\n' "$(printf '%s' "$x" | hex)"; done
       find . ! -type f ! -type l ! -type d -print0 | sort -z | while IFS= read -r -d '' x; do printf 'S %s\n' "$(printf '%s' "$x" | hex)"; done
+      for p in u+r u+w u+x g+w g+x o+w o+x; do
+        find . -type d -perm -"$p" -print0 | sort -z | while IFS= read -r -d '' x; do printf 'P %s %s\n' "$p" "$(printf '%s' "$x" | hex)"; done
+      done
       for p in u+x g+x o+x u+w g+w o+w u+s g+s; do
         find . -type f -perm -"$p" -print0 | sort -z | while IFS= read -r -d '' x; do printf 'M %s %s\n' "$p" "$(printf '%s' "$x" | hex)"; done
       done
@@ -41,6 +44,7 @@ if [ "${1:-}" = "--verify" ]; then
   [ -f "$pin" ] || { echo "no pin for '$nm': vet it first"; exit 2; }
   a=$(tree_hash "$2"); b=$(cut -d' ' -f1 "$pin")
   if [ -n "$a" ] && [ "$a" = "$b" ]; then echo "MATCH: $2 is exactly the vetted copy"; exit 0; fi
+  [ -e "$2/.git" ] && echo "hint: the folder has a .git inside; the vetted copy never has one. Verify a copy without .git."
   echo "MISMATCH: $2 differs from the vetted copy of $nm (a .git folder, an extra or changed file, link, folder or permission all count). Re-vet it before trusting it."
   exit 1
 fi
@@ -95,6 +99,7 @@ if [ "$nl" -gt 0 ]; then
   find "$d" -type l -print0 | head -c 6000 | while IFS= read -r -d '' l; do printf '    %s\n' "$(printf '%s -> %s' "${l#$d/}" "$(readlink "$l")" | clean1 200)"; done | head -5 | tee -a "$rep"
   find "$d" -type l -print0 | while IFS= read -r -d '' l; do t=$(readlink "$l"); case "$t" in /*|*..*) echo "WARNING: a link leaves the tree (absolute or '..' target)"; break;; esac; done | tee -a "$rep"
 fi
+[ -f "$d/HEAD" ] && [ -d "$d/objects" ] && [ -d "$d/refs" ] && say "WARNING: this looks like a bare git repository: the real code is in compressed objects and was NOT scanned. Clone it instead."
 [ -n "$(find "$d" -type d -name node_modules -print -quit)" ] && say "WARNING: committed node_modules found: it is NOT scanned here. Read it or reject the package."
 
 say; say "## 1. Scanner"
@@ -117,17 +122,22 @@ find "$d" -name package.json -not -path '*/node_modules/*' -print0 | while IFS= 
   if command -v python3 >/dev/null 2>&1; then
     head -c 1000000 "$f" | python3 -I -c 'import json,sys
 try:
-    s=json.loads(sys.stdin.buffer.read().decode("utf-8","replace")).get("scripts",{})
+    d=json.loads(sys.stdin.buffer.read().decode("utf-8","replace")); s=d.get("scripts",{})
 except Exception as e:
     print("UNPARSEABLE (%s): read it by hand" % type(e).__name__); sys.exit()
 if not isinstance(s,dict): print("scripts is not an object: read it by hand"); sys.exit()
 for k in ("preinstall","install","postinstall","prepare","prepublish","prepublishOnly","prepack","postpack"):
-    if k in s: print("%s: %s" % (k, str(s[k])[:300]))' 2>&1 | cleanlines | while IFS= read -r line; do printf '    %s: %s\n' "$rel" "$line"; done
+    if k in s: print("%s: %s" % (k, str(s[k])[:300]))
+for sec in ("dependencies","devDependencies","optionalDependencies"):
+    deps=d.get(sec,{}) if isinstance(d,dict) else {}
+    if isinstance(deps,dict):
+        for n,v in deps.items():
+            if isinstance(v,str) and ("://" in v or v.startswith(("git","file:","github:","link:"))): print("dependency from a URL or path (%s): %s: %s" % (sec,str(n)[:60],v[:120]))' 2>&1 | cleanlines | while IFS= read -r line; do printf '    %s: %s\n' "$rel" "$line"; done
   else
     head -c 1000000 "$f" | grep -aE 'install|prepare|prepack' | cleanlines | head -5 | while IFS= read -r line; do printf '    %s (python3 missing, raw line): %s\n' "$rel" "$line"; done
   fi
 done | tee -a "$rep"
-for fn in setup.py build.rs binding.gyp extconf.rb install.sh postinstall.sh Makefile; do
+for fn in setup.py setup.cfg pyproject.toml build.rs binding.gyp extconf.rb Rakefile conftest.py install.sh postinstall.sh Makefile .npmrc; do
   r=$(listfiles -name "$fn"); [ -n "$r" ] && say "- files that can run at install or build time ($fn):" && say "$r"
 done
 hits "build/install helpers that spawn processes" '(cmdclass|subprocess|os\.system)|Command::new'
@@ -152,8 +162,9 @@ say "  (a tool that hooks every command AND stores data keeps your keys: check w
 say; say "## 6. Unreadable parts"
 mini=$(listfiles -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.cjs' -o -name '*.mts' -o -name '*.cts' \) -size +300k)
 if [ -n "$mini" ]; then say "- big bundled JS (cannot be read, compare with source):"; say "$mini"; else say "- big bundled JS: none"; fi
+xbins=$(find "$d" -type f -perm -u+x -print0 2>/dev/null | head -c 20000 | while IFS= read -r -d '' f; do if file -b "$f" 2>/dev/null | grep -qE 'Mach-O|ELF|PE32'; then printf '    %s (compiled executable)\n' "$(printf '%s' "${f#$d/}" | clean1 160)"; fi; done | head -5)
 bins=$(listfiles -type f \( -name '*.so' -o -name '*.dylib' -o -name '*.exe' -o -name '*.wasm' -o -name '*.node' -o -name '*.dll' \))
-if [ -n "$bins" ]; then say "- native binaries / wasm:"; say "$bins"; else say "- native binaries / wasm: none"; fi
+if [ -n "$bins$xbins" ]; then say "- native binaries / wasm / compiled executables (cannot be read):"; [ -n "$bins" ] && say "$bins"; [ -n "$xbins" ] && say "$xbins"; else say "- native binaries / wasm / compiled executables: none"; fi
 
 th=$(tree_hash "$d"); [ -n "$th" ] || { say "ERROR: could not hash the vetted copy: no pin written"; exit 1; }
 echo "$th  $name" > "$q/$name.vet.sha256"
