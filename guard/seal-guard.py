@@ -75,11 +75,11 @@ def copies_in(seg):
     dest, srcs, i = None, [], 0
     while i < len(rest):
         w = rest[i]
-        m = re.match(r"^--ta[a-z-]*=(.+)$", w)
+        m = re.match(r"^--t[a-z-]*=(.+)$", w)
         c = re.match(r"^-[A-Za-z]*t(.*)$", w) if tool != "rsync" and not w.startswith("--") else None
         if m:
             dest = m.group(1)
-        elif tool != "rsync" and re.match(r"^--ta[a-z-]*$", w) and i + 1 < len(rest):
+        elif tool != "rsync" and re.match(r"^--t[a-z-]*$", w) and i + 1 < len(rest):
             dest = rest[i + 1]
             i += 1
         elif c:
@@ -91,11 +91,14 @@ def copies_in(seg):
         elif not w.startswith("-"):
             srcs.append(w)
         i += 1
-    if dest is None:
-        if len(srcs) < 2:
-            return False
-        dest, srcs = srcs[-1], srcs[:-1]
-    return bool(re.search(TARGET, dest)) and any(not re.search(TARGET, x) for x in srcs)
+    # Fail closed on ambiguous clusters: judge both readings, the parsed -t value and the last path.
+    allpos = [w for w in rest if not w.startswith("-")]
+    readings = []
+    if dest is not None:
+        readings.append((dest, srcs))
+    if len(allpos) >= 2:
+        readings.append((allpos[-1], allpos[:-1]))
+    return any(re.search(TARGET, d) and any(not re.search(TARGET, x) for x in ss) for d, ss in readings)
 
 FETCHERS = r"^(git\s+clone|unzip|tar|curl|wget)\s+\S"
 
