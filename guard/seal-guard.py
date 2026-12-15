@@ -141,6 +141,8 @@ def install_segments(cmd):
     A command with an expansion is read twice (expansion as placeholder, expansion as nothing)."""
     if len(cmd) > MAX_LEN:
         raise TooComplex("command too long")
+    if re.search(r"\$\{[A-Za-z0-9_]*[^A-Za-z0-9_}][^}]*\}", cmd) and re.search(r"(?i)skills|plugins|\.claude|\.hermes|\.codex|\.cl\$|\.he\$|\.co\$", cmd):
+        raise TooComplex("expansion with an operator next to a sensitive word")   # ${X:-skills} builds the word
     found = _scan(normalise(cmd))
     if "${" in cmd:
         found += [s for s in _scan(normalise(cmd, empty=True)) if s not in found]
