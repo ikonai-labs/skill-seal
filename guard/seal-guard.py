@@ -13,7 +13,7 @@ import json, os, re, shlex, sys, time
 MAX_AGE_H = float(os.environ.get("SEAL_MAX_AGE_HOURS", "24"))
 QUARANTINE = os.environ.get("VET_QUARANTINE") or os.path.expanduser("~/.skill-seal/quarantine")
 
-TARGET = r"\.(claude|hermes|codex)/(skills|plugins)\b"
+TARGET = r"(?i:\.(claude|hermes|codex)/+(skills|plugins)\b)"
 INSTALLS = [
     r"^claude\s+plugins?\s+(install|i|marketplace\s+add)\b",
     r"^claude\s+mcp\s+add(-json)?\b",
@@ -24,6 +24,7 @@ INSTALLS = [
 COPIERS = ("cp", "mv", "rsync", "ln", "install")
 WRAPPERS = {"sudo", "env", "command", "exec", "time", "nohup", "xargs", "builtin"}
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
+EVALS = {"eval"}
 
 def segments(cmd):
     """Split on ; & | and newlines, then peel env assignments, wrappers and `bash -c '...'`."""
@@ -40,6 +41,10 @@ def segments(cmd):
             if w in WRAPPERS:
                 part = rest.lstrip("-").strip() if rest.startswith("-") and w == "env" else rest
                 continue
+            if w in EVALS:
+                out.extend(segments(rest.strip().strip("'\"")))
+                part = ""
+                break
             if w in SHELLS and re.match(r"-\w*c\b", rest):
                 inner = re.sub(r"^-\w*c\s+", "", rest).strip()
                 out.extend(segments(inner.strip("'\"")))
@@ -49,19 +54,38 @@ def segments(cmd):
     return out
 
 def copies_in(seg):
-    """cp/mv/rsync/ln into a skills or plugins folder from a source that is outside those folders."""
+    """cp/mv/rsync/ln/install touching a skills or plugins folder together with a path outside them."""
     try:
         words = shlex.split(seg)
     except ValueError:
         words = seg.split()
     if not words or os.path.basename(words[0]) not in COPIERS:
         return False
-    args = [w for w in words[1:] if not w.startswith("-")]
-    if len(args) < 2 or not re.search(TARGET, args[-1]):
-        return False
-    return any(not re.search(TARGET, a) for a in args[:-1])
+    args = [w for w in words[1:] if w != "--"]
+    # -t DIR, -tDIR, --target-directory DIR, --target-directory=DIR
+    flat = []
+    for w in args:
+        if w.startswith("--target-directory="):
+            w = w.split("=", 1)[1]
+        elif w.startswith("-t") and len(w) > 2 and not w.startswith("--"):
+            w = w[2:]
+        elif w.startswith("-"):
+            continue
+        flat.append(w)
+    inside = [bool(re.search(TARGET, a)) for a in flat]
+    return any(inside) and not all(inside)
 
 FETCHERS = r"^(git\s+clone|unzip|tar|curl|wget)\b"
+
+def install_segments(cmd):
+    segs = segments(cmd)
+    found = [s for s in segs if any(re.search(p, s) for p in INSTALLS) or copies_in(s)]
+    in_target = bool(re.search(r"\bcd\s+\S*" + TARGET, cmd))
+    git_c = [s for s in segs if re.search(r"^git\s+-C\s+\S*" + TARGET + r"\S*\s+clone\b", s)]
+    found += git_c
+    if in_target:
+        found += [s for s in segs if re.search(FETCHERS, s) and s not in found]
+    return found
 
 def is_install(cmd):
     segs = segments(cmd)
@@ -82,8 +106,10 @@ def refusal(cmd):
     name, rest = m.group(1).lower(), m.group(2)
     if name in ("", ".", "..") or ".vet." in name:
         return "seal-guard: bad name '%s'. %s" % (name, how)
-    if name not in rest.lower():
-        return "seal-guard: the command must mention '%s', the name that was vetted. %s" % (name, how)
+    token = r"(?<![A-Za-z0-9._-])" + re.escape(name) + r"(?:\.git)?(?![A-Za-z0-9_-])(?!\.[A-Za-z0-9])"
+    for seg in install_segments(cmd):
+        if not re.search(token, seg.lower()):
+            return "seal-guard: every install in the command must name '%s' as a whole word; this one does not: %s. %s" % (name, seg[:80], how)
     pin = os.path.join(QUARANTINE, name + ".vet.sha256")
     try:
         age = time.time() - os.stat(pin).st_mtime
