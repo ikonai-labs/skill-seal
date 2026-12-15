@@ -40,11 +40,10 @@ class TooComplex(Exception):
     pass
 
 
-def normalise(cmd):
-    """Make different spellings of the same path look alike. Quotes and backslashes name nothing."""
-    if re.search(r"[A-Za-z0-9_.-]\$\{|\$\{[^}]*\}[A-Za-z0-9_-]", cmd) and re.search(r"(?i)skills|plugins|claude|hermes|codex|\.cl|\.he|\.co|sk\$|pl\$", cmd):
-        raise TooComplex("expansion glued into a word")   # sk${X}ills could be anything: refuse
-    cmd = re.sub(r"\$\{[^}]*\}", "$V", cmd)
+def normalise(cmd, empty=False):
+    """Make different spellings of the same path look alike. Quotes and backslashes name nothing.
+    A ${...} expansion is read as a placeholder, or (empty=True) as nothing, so s${X}kills is also seen as skills."""
+    cmd = re.sub(r"\$\{[^}]*\}", "" if empty else "$V", cmd)
     cmd = re.sub(r"['\"\\]", "", cmd)
     cmd = re.sub(r"/(\./)+", "/", cmd)
     cmd = re.sub(r"/{2,}", "/", cmd)
@@ -138,14 +137,21 @@ def cli_installs(segs):
 
 
 def install_segments(cmd):
-    """Every piece of the command that installs something. The single source of truth for what counts as one."""
+    """Every piece of the command that installs something. The single source of truth for what counts as one.
+    A command with an expansion is read twice (expansion as placeholder, expansion as nothing)."""
     if len(cmd) > MAX_LEN:
         raise TooComplex("command too long")
-    norm = normalise(cmd)
+    found = _scan(normalise(cmd))
+    if "${" in cmd:
+        found += [s for s in _scan(normalise(cmd, empty=True)) if s not in found]
+    return found
+
+
+def _scan(norm):
     segs = segments(norm)
     # only a bare help request is exempt: the help flag must come right after the subcommand and end the piece
     found = [s for s in cli_installs(segs)
-             if not re.search(r"(?:install|i|add|add-json)\s+(?:--help|-h)\s*$", s)]
+             if not re.fullmatch(r"claude\s+(?:plugins?\s+(?:install|i|marketplace\s+add)|mcp\s+add(?:-json)?)\s+(?:--help|-h)", s.strip())]
     in_target = bool(re.search(r"\b(?:cd|pushd)\s+\S*" + TARGET, norm))
     in_dot = bool(re.search(r"\b(?:cd|pushd)\s+\S*" + DOTDIR, norm))
     for s in segs:
