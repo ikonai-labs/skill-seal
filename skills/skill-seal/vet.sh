@@ -120,7 +120,7 @@ find "$d" -name package.json -not -path '*/node_modules/*' -print0 | while IFS= 
   rel=$(printf '%s' "${f#$d/}" | clean1 100)
   if [ -L "$f" ] || [ ! -f "$f" ]; then printf '    %s: WARNING not a regular file (symlink or special): not read\n' "$rel"; continue; fi
   if command -v python3 >/dev/null 2>&1; then
-    head -c 1000000 "$f" | python3 -I -c 'import json,sys
+    head -c 1000000 "$f" | python3 -I -c 'import json,re,sys
 try:
     d=json.loads(sys.stdin.buffer.read().decode("utf-8","replace")); s=d.get("scripts",{})
 except Exception as e:
@@ -132,7 +132,7 @@ for sec in ("dependencies","devDependencies","optionalDependencies"):
     deps=d.get(sec,{}) if isinstance(d,dict) else {}
     if isinstance(deps,dict):
         for n,v in deps.items():
-            if isinstance(v,str) and ("://" in v or v.startswith(("git","file:","github:","link:"))): print("dependency from a URL or path (%s): %s: %s" % (sec,str(n)[:60],v[:120]))' 2>&1 | cleanlines | while IFS= read -r line; do printf '    %s: %s\n' "$rel" "$line"; done
+            if isinstance(v,str) and not (re.fullmatch(r"[\^~<>=*xXv\s|-]*\d[\w.+\-\s<>=^~|*xX]*",v) or re.fullmatch(r"[A-Za-z][A-Za-z0-9._-]*",v) or v.strip()=="*"): print("dependency that is not a plain version (%s): %s: %s" % (sec,str(n)[:60],v[:120]))' 2>&1 | cleanlines | while IFS= read -r line; do printf '    %s: %s\n' "$rel" "$line"; done
   else
     head -c 1000000 "$f" | grep -aE 'install|prepare|prepack' | cleanlines | head -5 | while IFS= read -r line; do printf '    %s (python3 missing, raw line): %s\n' "$rel" "$line"; done
   fi
