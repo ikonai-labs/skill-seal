@@ -73,7 +73,7 @@ say() { printf '%s\n' "$*" | tee -a "$rep"; }
 NOISE='(^|/)(tests?|docs|bench|examples|e2e|__snapshots__|fixtures)/|\.(md|txt|rst)$'
 hits() { # label, regex. Every readable file is searched (binary too, case-insensitive). Docs/tests hits are listed apart, never hidden.
   local tmp="$q/.hits.$$" n m
-  grep -rEail --null -e "$2" "$d" 2>/dev/null | while IFS= read -r -d '' f; do printf '%s\n' "$(printf '%s' "${f#$d/}" | clean1 200)"; done > "$tmp"
+  grep -rEail -D skip --null -e "$2" "$d" 2>/dev/null | while IFS= read -r -d '' f; do printf '%s\n' "$(printf '%s' "${f#$d/}" | clean1 200)"; done > "$tmp"
   n=$(grep -vcE "$NOISE" "$tmp"); m=$(grep -cE "$NOISE" "$tmp")
   say "- $1: $n file(s) in code, $m in docs/tests/examples/bench/*.md"
   grep -vE "$NOISE" "$tmp" | head -5 | sed 's/^/    /' | tee -a "$rep"
@@ -113,17 +113,18 @@ else say "no scanner configured (set VET_SCANNER): manual checks only"; fi
 say; say "## 2. Install-time hooks (run before you read anything)"
 find "$d" -name package.json -not -path '*/node_modules/*' -print0 | while IFS= read -r -d '' f; do
   rel=$(printf '%s' "${f#$d/}" | clean1 100)
+  if [ -L "$f" ] || [ ! -f "$f" ]; then printf '    %s: WARNING not a regular file (symlink or special): not read\n' "$rel"; continue; fi
   if command -v python3 >/dev/null 2>&1; then
-    python3 -I -c 'import json,sys
+    head -c 1000000 "$f" | python3 -I -c 'import json,sys
 try:
-    s=json.load(open(sys.argv[1])).get("scripts",{})
+    s=json.loads(sys.stdin.buffer.read().decode("utf-8","replace")).get("scripts",{})
 except Exception as e:
     print("UNPARSEABLE (%s): read it by hand" % type(e).__name__); sys.exit()
 if not isinstance(s,dict): print("scripts is not an object: read it by hand"); sys.exit()
 for k in ("preinstall","install","postinstall","prepare","prepublish","prepublishOnly","prepack","postpack"):
-    if k in s: print("%s: %s" % (k, str(s[k])[:300]))' "$f" 2>&1 | cleanlines | sed "s|^|    $rel: |"
+    if k in s: print("%s: %s" % (k, str(s[k])[:300]))' 2>&1 | cleanlines | while IFS= read -r line; do printf '    %s: %s\n' "$rel" "$line"; done
   else
-    grep -aE 'install|prepare|prepack' "$f" | cleanlines | cut -c1-300 | head -5 | sed "s|^|    $rel (python3 missing, raw lines): |"
+    head -c 1000000 "$f" | grep -aE 'install|prepare|prepack' | cleanlines | head -5 | while IFS= read -r line; do printf '    %s (python3 missing, raw line): %s\n' "$rel" "$line"; done
   fi
 done | tee -a "$rep"
 for fn in setup.py build.rs binding.gyp extconf.rb install.sh postinstall.sh Makefile; do
