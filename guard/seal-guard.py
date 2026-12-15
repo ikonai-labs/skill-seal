@@ -615,7 +615,7 @@ def fs_hit(cw, redirs, in_t):
             continue
         if b in PLAIN_FETCHERS and args:
             return True
-        if b == "curl" and any(a in ("-o", "-O", "-J", "-OJ", "--output", "--output-dir", "--remote-name") or a.startswith("--output") or re.fullmatch(r"-[A-Za-z]*[oOJ][A-Za-z0-9._/~-]*", a) for a in args):
+        if b == "curl" and any(a in ("-o", "-O", "-J", "-OJ", "--output", "--output-dir", "--remote-name") or a.startswith("--output") or re.match(r"-[A-Za-z]*[oOJ]", a) for a in args):
             return True
         if b in ("tar", "gtar", "bsdtar") and args:
             if re.fullmatch(r"[A-Za-z]*x[A-Za-z]*", args[0]) or any(re.fullmatch(r"-[A-Za-z]*x[A-Za-z]*", a) for a in args) or "--extract" in args or "--get" in args:

