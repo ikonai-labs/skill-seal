@@ -13,6 +13,8 @@ jobs:
       - run: bash tests/run.sh
       - run: bash guard/test.sh
       - run: python3 guard/test_matrix.py
+      - run: bash evidence/test.sh
+      - run: python3 evidence/check_evidence.py EVIDENCE.md
   python:
     # the hook claims to work on Python 3.8 and later: run its tests on each minor version
     strategy:
@@ -29,3 +31,4 @@ jobs:
       - run: python3 --version
       - run: bash guard/test.sh
       - run: python3 guard/test_matrix.py
+      - run: bash evidence/test.sh
