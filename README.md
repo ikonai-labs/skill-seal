@@ -53,6 +53,8 @@ License: MIT
 
 ## seal-guard: a hook that makes the agent vet first
 
+> **A reminder for the agent, not a security boundary.** The hook reads command text; text can be disguised (see "What it is not" below). It lowers the chance that an agent forgets to vet, it does not stop a determined or compromised one.
+
 `guard/seal-guard.py` is a Claude Code `PreToolUse` hook for the `Bash` tool. It refuses commands that
 put outside code into Claude and tells the agent how to proceed:
 
