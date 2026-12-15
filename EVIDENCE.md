@@ -9,8 +9,9 @@ Tests run (measured):  bash tests/run.sh -> 40/40, macOS bash 3.2 and Ubuntu 24.
                        decision 0.06 s. All three suites on Python 3.8, 3.9, 3.10, 3.11, 3.12, 3.13 (Docker images
                        python:X-slim), one log per version in docs/logs/ (the working tree, not a published commit).
                        GitHub Actions on main dc16e23 (the OLD seal-guard): success,
-                       https://github.com/ikonai-labs/skill-seal/actions/runs/49487234976. The new workflow with a
-                       Python matrix has not run on GitHub yet.
+                       https://github.com/ikonai-labs/skill-seal/actions/runs/49487234976
+                       GitHub Actions on PR #4 (commit 549ad3c): Python 3.8 to 3.13 jobs and Ubuntu passed; the
+                       macOS job of that commit was still queued when this was written (read from gh pr checks).
 Mutations applied (measured): vet.sh 3: 2 caught, 1 not (cosmetic: two git flags swapped)
                        seal-guard (rewritten version) 11: 9 caught by test.sh, 2 only by test_matrix.py (a third,
                        "word limit", is unreachable because the length limit comes first; the mutation did not apply)
@@ -61,7 +62,8 @@ Findings (seal-guard): round 1 (old regex version): 6 groups of blocking bypasse
                        round 4: lexer disagreeing with bash (quotes inside `$(..)` and `${..}`, `$'\x63..'`, brace words,
                        `\<newline>` in here-documents), quadratic time on lines of `cp`, `xargs cp -t`, `cpio`, `pax`,
                        `git --work-tree`, `bash -c --`, more command carriers; 24 strings, all fixed (the author re-ran
-                       every string in every round and all pass the hook as refused; bypass_cases.txt holds them).
+                       the strings he could reproduce, all are refused; bypass_cases.txt holds them; strings that
+                       were only described in prose by a reviewer may be missing from it).
                        vet.sh: 18 findings from earlier rounds confirmed fixed by a second sub-agent review, which added
                        8 new minor findings (fixed or documented).
                        Every round found something, so the next round very likely would too.
