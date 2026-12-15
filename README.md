@@ -79,7 +79,7 @@ Add it to `~/.claude/settings.json` (use your own path):
 }
 ```
 
-`bash guard/test.sh` runs 74 hand-written cases and `python3 guard/test_matrix.py` runs 9054 generated checks (30 install forms x 20 disguises x vetting states, a benign-command list, 3000 random and 17 huge hostile inputs, timing). Both pass on macOS and on Linux with Python 3.8, 3.9, 3.12 and 3.13. Run on 1082 real commands from one working session, 6 were refused: all six contain an install command as text inside a heredoc or ssh script, none was an ordinary command. The hook follows the documented hook contract: it reads the tool call
+`bash guard/test.sh` runs 98 hand-written cases and `python3 guard/test_matrix.py` runs 9054 generated checks (30 install forms x 20 disguises x vetting states, a benign-command list, 3000 random and 17 huge hostile inputs, timing). Both pass on macOS and on Linux with Python 3.8, 3.9, 3.12 and 3.13. Run on 1082 real commands from one working session, 6 were refused: all six contain an install command as text inside a heredoc or ssh script, none was an ordinary command. The hook follows the documented hook contract: it reads the tool call
 as JSON on stdin and answers with `permissionDecision: "deny"`; for any input it does not understand it
 makes no decision.
 
