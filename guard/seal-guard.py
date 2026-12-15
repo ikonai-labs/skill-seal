@@ -61,24 +61,33 @@ def segments(cmd, depth=0):
     return out
 
 def copies_in(seg):
-    """cp/mv/rsync/ln/install whose DESTINATION is a skills or plugins folder and which takes a source from outside them.
-    The destination is the value of -t / --t* (--target-directory and its unambiguous prefixes), else the last path."""
+    """cp/mv/ln/install/rsync whose DESTINATION is a skills or plugins folder and which takes a source from outside them.
+    Destination: the value of -t / --ta* (--target-directory and its unambiguous prefixes, also in clusters such as -rt DIR
+    or -rtDIR) for cp, mv, ln, install; otherwise the last path."""
     try:
         words = shlex.split(seg)
     except ValueError:
         words = seg.split()
     if not words or os.path.basename(words[0]) not in COPIERS:
         return False
+    tool = os.path.basename(words[0])
     rest = [w for w in words[1:] if w != "--"]
     dest, srcs, i = None, [], 0
     while i < len(rest):
         w = rest[i]
-        m = re.match(r"^(?:--t[a-z-]*=|-t)(.+)$", w)
+        m = re.match(r"^--ta[a-z-]*=(.+)$", w)
+        c = re.match(r"^-[A-Za-z]*t(.*)$", w) if tool != "rsync" and not w.startswith("--") else None
         if m:
             dest = m.group(1)
-        elif re.match(r"^(?:--t[a-z-]*|-t)$", w) and i + 1 < len(rest):
+        elif tool != "rsync" and re.match(r"^--ta[a-z-]*$", w) and i + 1 < len(rest):
             dest = rest[i + 1]
             i += 1
+        elif c:
+            if c.group(1):
+                dest = c.group(1)
+            elif i + 1 < len(rest):
+                dest = rest[i + 1]
+                i += 1
         elif not w.startswith("-"):
             srcs.append(w)
         i += 1
@@ -105,36 +114,70 @@ def install_segments(cmd):
 def is_install(cmd):
     return bool(install_segments(cmd))
 
-def primary_name(seg):
-    """For plugin / MCP / skills-CLI installs, the name of the thing being installed; None for other forms."""
-    def base(x):
-        x = x.split("@", 1)[0] if "@" in x and "/" not in x.split("@", 1)[0] else x
-        x = x.rstrip("/").rsplit("/", 1)[-1]
-        return re.sub(r"\.git$", "", x).lower()
-    m = re.match(r"^claude\s+plugins?\s+(?:install|i)\s+(?:-\S+\s+)*(\S+)", seg)
+VALUE_FLAGS = {
+    "plugin": ("-s", "--scope", "--config", "--accept-command", "--marketplace"),
+    "mcp": ("-s", "--scope", "-t", "--transport", "-e", "--env", "-H", "--header"),
+    "skills": (),
+}
+
+def parse_args(words, value_flags):
+    """-> (positionals, {flag: value}). A flag in value_flags takes the next word (or --flag=value); others take none."""
+    pos, vals, i = [], {}, 0
+    while i < len(words):
+        w = words[i]
+        if w.startswith("-") and "=" in w and w.split("=", 1)[0] in value_flags:
+            vals[w.split("=", 1)[0]] = w.split("=", 1)[1]
+        elif w in value_flags and i + 1 < len(words):
+            vals[w] = words[i + 1]
+            i += 1
+        elif not w.startswith("-"):
+            pos.append(w)
+        i += 1
+    return pos, vals
+
+def base_name(x):
+    x = x.split("@", 1)[0] if "@" in x and "/" not in x.split("@", 1)[0] else x
+    x = x.rstrip("/").rsplit("/", 1)[-1]
+    return re.sub(r"\.git$", "", x).lower()
+
+def token_in(text, name):
+    token = r"(?<![A-Za-z0-9._-])" + re.escape(name) + r"(?:\.(?:git|zip|tgz|tar|tar\.gz))?(?![A-Za-z0-9_-])(?!\.[A-Za-z0-9])"
+    return bool(re.search(token, text.lower()))
+
+def known_form(seg, name):
+    """True/False for the plugin, MCP and skills-CLI forms (exactly one thing is installed and it must be `name`);
+    None for any other form."""
+    w = seg.split()
+    if re.match(r"^claude\s+plugins?\s+(install|i)\b", seg):
+        pos, vals = parse_args(w[3:], VALUE_FLAGS["plugin"])
+        if len(pos) != 1 or base_name(pos[0]) != name:
+            return False
+        return "--marketplace" not in vals or token_in(vals["--marketplace"], name)
+    if re.match(r"^claude\s+plugins?\s+marketplace\s+add\b", seg):
+        pos, _ = parse_args(w[4:], VALUE_FLAGS["plugin"])
+        return len(pos) == 1 and base_name(pos[0]) == name
+    m = re.match(r"^claude\s+mcp\s+add(-json)?\s+(.*)$", seg)
     if m:
-        return base(m.group(1))
-    m = re.match(r"^claude\s+plugins?\s+marketplace\s+add\s+(?:-\S+\s+)*(\S+)", seg)
+        pre = m.group(2).split(" -- ", 1)[0].split()
+        pos, vals = parse_args(pre, VALUE_FLAGS["mcp"])
+        if not pos or pos[0].lower() != name:
+            return False
+        extra = len(pos) - 1
+        if m.group(1):                      # add-json NAME JSON
+            return extra in (0, 1)   # the JSON may have been split off by the segment splitter
+        if extra == 0:
+            return True
+        return extra == 1 and vals.get("--transport", vals.get("-t", "")) in ("http", "sse")  # NAME URL
+    m = re.match(r"^(?:npx|bunx|pnpm\s+dlx|yarn\s+dlx|npm\s+exec)\s+(?:-\S+\s+)*skills(?:@\S+)?\s+(?:add|install)\s+(.*)$", seg)
     if m:
-        return base(m.group(1))
-    m = re.match(r"^claude\s+mcp\s+add(?:-json)?\s+(.*)$", seg)
-    if m:
-        pre = m.group(1).split(" -- ", 1)[0]
-        return [w for w in pre.split() if not w.startswith("-")]  # list: any of the words before `--`
-    m = re.match(r"^(?:npx|bunx|pnpm\s+dlx|yarn\s+dlx|npm\s+exec)\s+(?:-\S+\s+)*skills(?:@\S+)?\s+(?:add|install)\s+(?:-\S+\s+)*(\S+)", seg)
-    if m:
-        return base(m.group(1))
+        pos, _ = parse_args(m.group(1).split(), VALUE_FLAGS["skills"])
+        return len(pos) == 1 and base_name(pos[0]) == name
     return None
 
 def names_vetted(seg, name):
     seg = re.sub(r"\s#.*$", "", seg)  # a shell comment names nothing
-    prim = primary_name(seg)
-    if isinstance(prim, list):
-        return name in [p.lower() for p in prim]
-    if prim is not None:
-        return prim == name
-    token = r"(?<![A-Za-z0-9._-])" + re.escape(name) + r"(?:\.(?:git|zip|tgz|tar|tar\.gz))?(?![A-Za-z0-9_-])(?!\.[A-Za-z0-9])"
-    return bool(re.search(token, seg.lower()))
+    known = known_form(seg, name)
+    return known if known is not None else token_in(seg, name)
 
 def refusal(cmd):
     how = ("seal-guard: vet it first. 1) run skill-seal's vet.sh on the source (it copies into quarantine "
