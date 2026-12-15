@@ -5,7 +5,7 @@ Words after a figure:  measured = copied from command output; reported = someone
 
 ## 1. Checks and their health
 Tests run (measured):  bash tests/run.sh -> 40/40, macOS bash 3.2 and Ubuntu 24.04 bash 5.2 (Docker, non-root)
-                       bash guard/test.sh -> 227/227; python3 guard/test_matrix.py -> 9054 checks, 0 failed, slowest
+                       bash guard/test.sh -> 231/231; python3 guard/test_matrix.py -> 9054 checks, 0 failed, slowest
                        decision 0.06 s. All three suites on Python 3.8, 3.9, 3.10, 3.11, 3.12, 3.13 (Docker images
                        python:X-slim), one log per version in docs/logs/ (the working tree, not a published commit).
                        GitHub Actions on main dc16e23 (the OLD seal-guard): success,
@@ -78,3 +78,6 @@ Re-review after fixes: seal-guard: NO for the version described here (the round-
 - the case `plugin install foo@other-marketplace` (the hook ties an install to a name, not to a source)
 - false positives of seal-guard on commands from other people's sessions
 - whether any of the 147 packages is actually unsafe (no labels)
+Note: after the PR was opened, an automated review of the pushed commit raised four medium points (curl option
+clusters, a `..` segment in a source path, git checkout/apply inside a skills folder, npx/pnpx as fetchers). All four
+were fixed and added to bypass_cases.txt; test.sh now has 231 cases. The Python logs in docs/logs/ were made at 227 cases.
